@@ -1,0 +1,8 @@
+{
+  "name": "Remix InviteCraft Pro",
+  "description": "Luxury custom digital wedding and event invitation studio with live interactive RSVP, ceremony timelines, and instant UPI unlock by NovaForge Studios.",
+  "requestFramePermissions": [],
+  "majorCapabilities": [
+    "MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"
+  ]
+}
