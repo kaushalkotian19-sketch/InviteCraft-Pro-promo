@@ -1,4 +1,11 @@
-import { ArrayBufferTarget, Muxer } from 'mp4-muxer';
+import {
+  AudioBufferSource,
+  BufferTarget,
+  CanvasSource,
+  Mp4OutputFormat,
+  Output,
+  QUALITY_HIGH,
+} from 'mediabunny';
 import { CustomerOrder, VideoInviteTemplate } from '../types';
 import {
   VIDEO_MUSIC_TRACKS,
@@ -632,63 +639,33 @@ async function renderWithWebCodecsMp4(
     : null;
   const includeAudio = Boolean(audioConfig && audioBuffer);
 
-  const target = new ArrayBufferTarget();
-  const muxer = new Muxer({
+  const target = new BufferTarget();
+  const output = new Output({
+    format: new Mp4OutputFormat({ fastStart: 'in-memory' }),
     target,
-    fastStart: 'in-memory',
-    firstTimestampBehavior: 'offset',
-    video: {
-      codec: 'avc',
-      width: CANVAS_WIDTH,
-      height: CANVAS_HEIGHT,
-      frameRate: TARGET_FPS,
-    },
-    ...(includeAudio && audioConfig
-      ? {
-          audio: {
-            codec: 'aac',
-            numberOfChannels: audioConfig.numberOfChannels,
-            sampleRate: audioConfig.sampleRate,
-          },
-        }
-      : {}),
   });
 
-  let fatalEncoderError: Error | null = null;
-
-  const videoEncoder = new VideoEncoder({
-    output: (chunk, meta) => {
-      muxer.addVideoChunk(chunk, meta);
-    },
-    error: (err) => {
-      fatalEncoderError =
-        err instanceof Error ? err : new Error('H.264 VideoEncoder encountered an error.');
-    },
+  const canvasEl = ctx.canvas;
+  const videoSource = new CanvasSource(canvasEl, {
+    codec: 'avc',
+    quality: QUALITY_HIGH,
   });
-  videoEncoder.configure(videoConfig);
+  output.addVideoTrack(videoSource);
 
-  let audioEncoder: AudioEncoder | null = null;
-  if (includeAudio && audioConfig) {
-    audioEncoder = new AudioEncoder({
-      output: (chunk, meta) => {
-        muxer.addAudioChunk(chunk, meta);
-      },
-      error: (err) => {
-        fatalEncoderError =
-          err instanceof Error ? err : new Error('AAC AudioEncoder encountered an error.');
-      },
+  let audioSource: AudioBufferSource | null = null;
+  if (includeAudio && audioBuffer) {
+    audioSource = new AudioBufferSource({
+      codec: 'aac',
+      quality: QUALITY_HIGH,
     });
-    audioEncoder.configure(audioConfig);
+    output.addAudioTrack(audioSource);
   }
 
+  await output.start();
+
   try {
-    // 1. Deterministic 900-frame video pass (0s -> 30s at 30 fps)
     let lastReportedPct = 8;
     for (let frameIndex = 0; frameIndex < TOTAL_FRAMES; frameIndex++) {
-      if (fatalEncoderError) {
-        throw fatalEncoderError;
-      }
-
       const elapsedMs = (frameIndex * 1000) / TARGET_FPS;
       const sceneIndex = drawInvitationVideoFrame(
         ctx,
@@ -702,22 +679,7 @@ async function renderWithWebCodecsMp4(
         groomName
       );
 
-      const timestampUs = Math.round((frameIndex * 1_000_000) / TARGET_FPS);
-      const nextTimestampUs = Math.round(((frameIndex + 1) * 1_000_000) / TARGET_FPS);
-      const durationUs = nextTimestampUs - timestampUs;
-
-      const frame = new VideoFrame(canvas, {
-        timestamp: timestampUs,
-        duration: durationUs,
-      });
-
-      try {
-        videoEncoder.encode(frame, {
-          keyFrame: frameIndex % (TARGET_FPS * 2) === 0,
-        });
-      } finally {
-        frame.close();
-      }
+      await videoSource.add(frameIndex / TARGET_FPS, 1 / TARGET_FPS);
 
       const pct = Math.min(88, Math.round(10 + ((frameIndex + 1) / TOTAL_FRAMES) * 78));
       if (pct !== lastReportedPct) {
@@ -728,71 +690,25 @@ async function renderWithWebCodecsMp4(
         );
       }
 
-      if (videoEncoder.encodeQueueSize > 6) {
-        await waitForEncoderSlot(
-          () => videoEncoder.encodeQueueSize,
-          () => Boolean(fatalEncoderError),
-          6
-        );
-      } else if (frameIndex % 8 === 0) {
+      if (frameIndex % 6 === 0) {
         await new Promise<void>((resolve) => window.setTimeout(resolve, 0));
       }
     }
 
-    // 2. Encode stereo AAC audio chunks aligned from t=0 to t=30.000s
-    if (audioEncoder && audioBuffer && audioConfig) {
+    if (audioSource && audioBuffer) {
       onProgress(90, 'Encoding AAC wedding soundtrack...');
-      const sampleRate = audioConfig.sampleRate;
-      const totalSamples = audioBuffer.length;
-      const ch0 = audioBuffer.getChannelData(0);
-      const ch1 =
-        audioBuffer.numberOfChannels > 1 ? audioBuffer.getChannelData(1) : ch0;
-      const chunkSize = 4096;
-
-      for (let offset = 0; offset < totalSamples; offset += chunkSize) {
-        if (fatalEncoderError) {
-          throw fatalEncoderError;
-        }
-        const framesInChunk = Math.min(chunkSize, totalSamples - offset);
-        const planar = new Float32Array(framesInChunk * 2);
-        planar.set(ch0.subarray(offset, offset + framesInChunk), 0);
-        planar.set(ch1.subarray(offset, offset + framesInChunk), framesInChunk);
-
-        const audioData = new AudioData({
-          format: 'f32-planar',
-          sampleRate,
-          numberOfFrames: framesInChunk,
-          numberOfChannels: 2,
-          timestamp: Math.round((offset / sampleRate) * 1_000_000),
-          data: planar,
-        });
-
-        try {
-          audioEncoder.encode(audioData);
-        } finally {
-          audioData.close();
-        }
-
-        if (audioEncoder.encodeQueueSize > 8) {
-          await waitForEncoderSlot(
-            () => audioEncoder?.encodeQueueSize ?? 0,
-            () => Boolean(fatalEncoderError),
-            8
-          );
-        }
-      }
+      await audioSource.add(audioBuffer);
     }
 
     onProgress(96, 'Writing MP4 seeking headers (moov atom)...');
-    await videoEncoder.flush();
-    if (audioEncoder) {
-      await audioEncoder.flush();
-    }
-    if (fatalEncoderError) {
-      throw fatalEncoderError;
+    videoSource.close();
+    if (audioSource) audioSource.close();
+    await output.finalize();
+
+    if (!target.buffer) {
+      throw new Error('MP4 export produced an empty buffer.');
     }
 
-    muxer.finalize();
     const blob = new Blob([target.buffer], { type: 'video/mp4' });
     onProgress(100, 'MP4 video ready!');
 
@@ -803,21 +719,13 @@ async function renderWithWebCodecsMp4(
       filename,
       audioMixed: includeAudio,
     };
-  } finally {
-    if (videoEncoder.state !== 'closed') {
-      try {
-        videoEncoder.close();
-      } catch {
-        // Ignore
-      }
+  } catch (err) {
+    try {
+      await output.cancel();
+    } catch {
+      // Ignore cancel cleanup errors
     }
-    if (audioEncoder && audioEncoder.state !== 'closed') {
-      try {
-        audioEncoder.close();
-      } catch {
-        // Ignore
-      }
-    }
+    throw err;
   }
 }
 

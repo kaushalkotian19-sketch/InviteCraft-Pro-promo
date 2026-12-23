@@ -1,5 +1,5 @@
-import { PromoReelPage } from './components/PromoReelPage';
+import { PromoReelStudio } from './components/PromoReelStudio';
 
 export default function App() {
-  return <PromoReelPage />;
+  return <PromoReelStudio />;
 }
