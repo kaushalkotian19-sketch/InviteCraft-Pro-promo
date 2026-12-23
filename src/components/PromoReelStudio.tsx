@@ -16,7 +16,6 @@ import {
 import { renderSoundtrack } from '../reel/audio';
 import { renderFrame } from '../reel/compositor';
 import { exportStudioVideo } from '../reel/exporter';
-import { StudioScene3D } from '../reel/scene3d';
 import { StudioAssets, preloadStudioAssets } from '../reel/textures';
 import { buildTimeline, getActiveScene } from '../reel/timeline';
 import {
@@ -74,7 +73,6 @@ export const PromoReelStudio: React.FC = () => {
   const [isPreparingAudio, setIsPreparingAudio] = useState(false);
 
   const previewCanvasRef = useRef<HTMLCanvasElement | null>(null);
-  const scene3dRef = useRef<StudioScene3D | null>(null);
   const assetsRef = useRef<StudioAssets | null>(null);
   const configRef = useRef<StudioConfig>(config);
   const rafRef = useRef<number | null>(null);
@@ -103,8 +101,7 @@ export const PromoReelStudio: React.FC = () => {
     (t: number) => {
       const canvas = previewCanvasRef.current;
       const assets = assetsRef.current;
-      const scene3d = scene3dRef.current;
-      if (!canvas || !assets || !scene3d) return;
+      if (!canvas || !assets) return;
       const ctx = canvas.getContext('2d', { alpha: false });
       if (!ctx) return;
       renderFrame(
@@ -114,8 +111,7 @@ export const PromoReelStudio: React.FC = () => {
         t,
         configRef.current,
         timeline,
-        assets,
-        scene3d
+        assets
       );
     },
     [timeline]
@@ -150,18 +146,6 @@ export const PromoReelStudio: React.FC = () => {
         assetsRef.current.dispose();
       }
       assetsRef.current = freshAssets;
-
-      if (!scene3dRef.current) {
-        scene3dRef.current = new StudioScene3D(
-          previewDims.width,
-          previewDims.height,
-          config,
-          freshAssets
-        );
-      } else {
-        scene3dRef.current.resize(previewDims.width, previewDims.height);
-        scene3dRef.current.updateConfig(config, freshAssets);
-      }
 
       setAssetsReady(true);
       paintPreview(Math.min(currentTime, timeline.totalDuration - 0.01));
@@ -202,10 +186,6 @@ export const PromoReelStudio: React.FC = () => {
       if (audioCtxRef.current) {
         audioCtxRef.current.close().catch(() => {});
         audioCtxRef.current = null;
-      }
-      if (scene3dRef.current) {
-        scene3dRef.current.dispose();
-        scene3dRef.current = null;
       }
       if (assetsRef.current) {
         assetsRef.current.dispose();
@@ -391,7 +371,7 @@ export const PromoReelStudio: React.FC = () => {
       frame: 0,
       totalFrames: Math.round(timeline.totalDuration * config.fps),
       etaSeconds: null,
-      message: 'Preparing 3D export…',
+      message: 'Preparing editorial export…',
     });
 
     try {
@@ -463,7 +443,7 @@ export const PromoReelStudio: React.FC = () => {
                 InviteCraft Pro
               </h1>
               <p className="text-[11px] uppercase tracking-[0.18em] text-[#D4A84F]">
-                3D Motion Design Studio
+                Editorial Motion Studio
               </p>
             </div>
           </div>
@@ -494,7 +474,7 @@ export const PromoReelStudio: React.FC = () => {
             />
             {!assetsReady && (
               <div className="absolute inset-0 flex items-center justify-center bg-[#18060A]/80 text-xs tracking-wider text-[#F3D792]">
-                Loading 3D studio assets…
+                Loading editorial assets…
               </div>
             )}
           </div>

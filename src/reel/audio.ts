@@ -1,63 +1,115 @@
 import { StudioConfig, Timeline, TimelineScene } from './types';
 
-function makeNoiseBuffer(ctx: OfflineAudioContext, durationSec: number): AudioBuffer {
+function makePinkishNoiseBuffer(ctx: OfflineAudioContext, durationSec: number): AudioBuffer {
   const length = Math.max(1, Math.floor(ctx.sampleRate * durationSec));
   const buffer = ctx.createBuffer(2, length, ctx.sampleRate);
   for (let ch = 0; ch < 2; ch++) {
     const data = buffer.getChannelData(ch);
-    let seed = (ch + 1) * 9187;
+    let seed = (ch + 1) * 18433;
+    // Paul Kellet pink-noise approximation for silky warm air instead of harsh white hiss
+    let b0 = 0;
+    let b1 = 0;
+    let b2 = 0;
+    let b3 = 0;
+    let b4 = 0;
+    let b5 = 0;
+    let b6 = 0;
     for (let i = 0; i < length; i++) {
       seed = (seed * 1664525 + 1013904223) >>> 0;
-      data[i] = (seed / 4294967296) * 2 - 1;
+      const white = (seed / 4294967296) * 2 - 1;
+      b0 = 0.99886 * b0 + white * 0.0555179;
+      b1 = 0.99332 * b1 + white * 0.0750759;
+      b2 = 0.96900 * b2 + white * 0.1538520;
+      b3 = 0.86650 * b3 + white * 0.3104856;
+      b4 = 0.55000 * b4 + white * 0.5329522;
+      b5 = -0.7616 * b5 - white * 0.0168980;
+      data[i] = (b0 + b1 + b2 + b3 + b4 + b5 + b6 + white * 0.5362) * 0.11;
+      b6 = white * 0.115926;
     }
   }
   return buffer;
 }
 
-function scheduleWhoosh(
+function scheduleSilkWhoosh(
   ctx: OfflineAudioContext,
   master: AudioNode,
   noise: AudioBuffer,
   time: number,
-  duration = 0.42,
-  gainPeak = 0.24,
-  freqStart = 260,
-  freqEnd = 2400
+  duration = 0.56,
+  gainPeak = 0.22,
+  panStart = -0.45,
+  panEnd = 0.45
 ) {
   const src = ctx.createBufferSource();
   src.buffer = noise;
 
   const filter = ctx.createBiquadFilter();
   filter.type = 'bandpass';
-  filter.Q.setValueAtTime(1.8, time);
-  filter.frequency.setValueAtTime(freqStart, time);
-  filter.frequency.exponentialRampToValueAtTime(freqEnd, time + duration * 0.52);
-  filter.frequency.exponentialRampToValueAtTime(Math.max(180, freqStart * 0.8), time + duration);
+  filter.Q.setValueAtTime(1.15, time);
+  filter.frequency.setValueAtTime(190, time);
+  filter.frequency.exponentialRampToValueAtTime(1150, time + duration * 0.48);
+  filter.frequency.exponentialRampToValueAtTime(220, time + duration);
+
+  const lpf = ctx.createBiquadFilter();
+  lpf.type = 'lowpass';
+  lpf.frequency.setValueAtTime(2200, time);
 
   const gain = ctx.createGain();
   gain.gain.setValueAtTime(0.0001, time);
-  gain.gain.linearRampToValueAtTime(gainPeak, time + duration * 0.4);
+  gain.gain.linearRampToValueAtTime(gainPeak, time + duration * 0.42);
   gain.gain.exponentialRampToValueAtTime(0.0001, time + duration);
 
+  const panner = ctx.createStereoPanner();
+  panner.pan.setValueAtTime(panStart, time);
+  panner.pan.linearRampToValueAtTime(panEnd, time + duration);
+
   src.connect(filter);
-  filter.connect(gain);
-  gain.connect(master);
+  filter.connect(lpf);
+  lpf.connect(gain);
+  gain.connect(panner);
+  panner.connect(master);
   src.start(time);
-  src.stop(time + duration + 0.02);
+  src.stop(time + duration + 0.04);
+
+  // Subtle low-end velvet swell beneath transition cut
+  const swell = ctx.createOscillator();
+  swell.type = 'sine';
+  swell.frequency.setValueAtTime(92, time);
+  swell.frequency.exponentialRampToValueAtTime(52, time + duration * 0.85);
+  const sg = ctx.createGain();
+  sg.gain.setValueAtTime(0.0001, time);
+  sg.gain.linearRampToValueAtTime(gainPeak * 0.58, time + duration * 0.35);
+  sg.gain.exponentialRampToValueAtTime(0.0001, time + duration);
+  swell.connect(sg);
+  sg.connect(master);
+  swell.start(time);
+  swell.stop(time + duration + 0.04);
 }
 
-function scheduleBellChime(
+function scheduleFeltBell(
   ctx: OfflineAudioContext,
   master: AudioNode,
   time: number,
-  freq = 880,
-  gainPeak = 0.14,
-  duration = 1.2
+  freq = 587.33,
+  gainPeak = 0.13,
+  duration = 1.45,
+  pan = 0
 ) {
+  const panner = ctx.createStereoPanner();
+  panner.pan.setValueAtTime(pan, time);
+  panner.connect(master);
+
+  const lpf = ctx.createBiquadFilter();
+  lpf.type = 'lowpass';
+  lpf.frequency.setValueAtTime(Math.min(2800, freq * 3.8), time);
+  lpf.frequency.exponentialRampToValueAtTime(Math.max(500, freq * 1.4), time + duration * 0.7);
+  lpf.connect(panner);
+
+  // Warm layered felt-bell partials (soft fundamental + subtle 2nd & 3rd harmonics)
   const partials = [
     { mult: 1.0, amp: 1.0, decay: 1.0 },
-    { mult: 2.01, amp: 0.42, decay: 0.65 },
-    { mult: 2.98, amp: 0.2, decay: 0.45 },
+    { mult: 2.0, amp: 0.28, decay: 0.62 },
+    { mult: 3.01, amp: 0.1, decay: 0.42 },
   ];
   for (const p of partials) {
     const osc = ctx.createOscillator();
@@ -66,219 +118,225 @@ function scheduleBellChime(
 
     const g = ctx.createGain();
     g.gain.setValueAtTime(0.0001, time);
-    g.gain.linearRampToValueAtTime(gainPeak * p.amp, time + 0.012);
+    g.gain.linearRampToValueAtTime(gainPeak * p.amp, time + 0.018);
     g.gain.exponentialRampToValueAtTime(0.0001, time + duration * p.decay);
 
     osc.connect(g);
-    g.connect(master);
+    g.connect(lpf);
     osc.start(time);
-    osc.stop(time + duration * p.decay + 0.03);
+    osc.stop(time + duration * p.decay + 0.05);
   }
 }
 
-function scheduleSubBass(
-  ctx: OfflineAudioContext,
-  master: AudioNode,
-  time: number,
-  startFreq = 110,
-  endFreq = 46,
-  gainPeak = 0.3,
-  duration = 0.55
-) {
-  const osc = ctx.createOscillator();
-  osc.type = 'sine';
-  osc.frequency.setValueAtTime(startFreq, time);
-  osc.frequency.exponentialRampToValueAtTime(endFreq, time + duration * 0.65);
-
-  const g = ctx.createGain();
-  g.gain.setValueAtTime(0.0001, time);
-  g.gain.linearRampToValueAtTime(gainPeak, time + 0.016);
-  g.gain.exponentialRampToValueAtTime(0.0001, time + duration);
-
-  osc.connect(g);
-  g.connect(master);
-  osc.start(time);
-  osc.stop(time + duration + 0.02);
-}
-
-function schedulePop(
-  ctx: OfflineAudioContext,
-  master: AudioNode,
-  time: number,
-  baseFreq = 480,
-  gainPeak = 0.16
-) {
-  const osc = ctx.createOscillator();
-  osc.type = 'triangle';
-  osc.frequency.setValueAtTime(baseFreq * 1.4, time);
-  osc.frequency.exponentialRampToValueAtTime(baseFreq * 0.72, time + 0.09);
-
-  const g = ctx.createGain();
-  g.gain.setValueAtTime(0.0001, time);
-  g.gain.linearRampToValueAtTime(gainPeak, time + 0.008);
-  g.gain.exponentialRampToValueAtTime(0.0001, time + 0.11);
-
-  osc.connect(g);
-  g.connect(master);
-  osc.start(time);
-  osc.stop(time + 0.13);
-}
-
-function scheduleKeyTick(
+function scheduleTactileTick(
   ctx: OfflineAudioContext,
   master: AudioNode,
   noise: AudioBuffer,
-  time: number
+  time: number,
+  centerFreq = 860,
+  gainPeak = 0.11,
+  pan = 0
 ) {
   const src = ctx.createBufferSource();
   src.buffer = noise;
-  const hp = ctx.createBiquadFilter();
-  hp.type = 'bandpass';
-  hp.frequency.setValueAtTime(3200, time);
-  hp.Q.setValueAtTime(3.5, time);
+
+  const bp = ctx.createBiquadFilter();
+  bp.type = 'bandpass';
+  bp.frequency.setValueAtTime(centerFreq, time);
+  bp.Q.setValueAtTime(2.6, time);
 
   const g = ctx.createGain();
   g.gain.setValueAtTime(0.0001, time);
-  g.gain.linearRampToValueAtTime(0.06, time + 0.003);
-  g.gain.exponentialRampToValueAtTime(0.0001, time + 0.028);
+  g.gain.linearRampToValueAtTime(gainPeak, time + 0.0025);
+  g.gain.exponentialRampToValueAtTime(0.0001, time + 0.016); // ultra-short 16ms warm click
 
-  src.connect(hp);
-  hp.connect(g);
-  g.connect(master);
+  const panner = ctx.createStereoPanner();
+  panner.pan.setValueAtTime(pan, time);
+
+  src.connect(bp);
+  bp.connect(g);
+  g.connect(panner);
+  panner.connect(master);
   src.start(time);
-  src.stop(time + 0.04);
+  src.stop(time + 0.024);
 }
 
-function scheduleWarmPad(
+function scheduleEvolvingChordPad(
   ctx: OfflineAudioContext,
   master: AudioNode,
   totalDuration: number
 ) {
-  // Subtle tanpura/pad drone ducked around -18 dBFS
-  const padGain = ctx.createGain();
-  padGain.gain.setValueAtTime(0.0001, 0);
-  padGain.gain.linearRampToValueAtTime(0.085, Math.min(1.6, totalDuration * 0.12));
-  padGain.gain.setValueAtTime(0.085, Math.max(0.2, totalDuration - 2.0));
-  padGain.gain.linearRampToValueAtTime(0.0001, totalDuration);
+  // Slowly evolving warm cinema progression: Dmaj9 -> Bm7 -> Gmaj7 -> Aadd9
+  const chords = [
+    [146.83, 185.0, 220.0, 277.18, 329.63], // Dmaj9
+    [123.47, 185.0, 220.0, 293.66],         // Bm7
+    [196.0, 246.94, 293.66, 369.99],        // Gmaj7
+    [110.0, 164.81, 220.0, 246.94, 277.18], // Aadd9
+  ];
+  const segmentSec = 11.0;
+
+  const padBus = ctx.createGain();
+  padBus.gain.setValueAtTime(0.0001, 0);
+  padBus.gain.linearRampToValueAtTime(0.11, Math.min(2.2, totalDuration * 0.14));
+  padBus.gain.setValueAtTime(0.11, Math.max(0.4, totalDuration - 2.4));
+  padBus.gain.linearRampToValueAtTime(0.0001, totalDuration);
 
   const lpf = ctx.createBiquadFilter();
   lpf.type = 'lowpass';
-  lpf.frequency.setValueAtTime(620, 0);
-  lpf.Q.setValueAtTime(0.8, 0);
+  lpf.frequency.setValueAtTime(430, 0);
+  lpf.Q.setValueAtTime(0.75, 0);
 
-  // D major tanpura-inspired fifth + root + warm octave
-  const freqs = [146.83, 220.0, 293.66, 369.99];
-  freqs.forEach((f, idx) => {
-    const osc = ctx.createOscillator();
-    osc.type = idx % 2 === 0 ? 'sawtooth' : 'triangle';
-    osc.frequency.setValueAtTime(f * (1 + (idx - 1.5) * 0.0022), 0);
-    const og = ctx.createGain();
-    og.gain.setValueAtTime(idx === 3 ? 0.18 : 0.34, 0);
-    osc.connect(og);
-    og.connect(lpf);
-    osc.start(0);
-    osc.stop(totalDuration);
-  });
-
-  // Gentle breathing LFO
+  // Subtle slow breathing cutoff motion around ~450Hz
   const lfo = ctx.createOscillator();
   lfo.type = 'sine';
-  lfo.frequency.setValueAtTime(0.22, 0);
+  lfo.frequency.setValueAtTime(0.11, 0);
   const lfoGain = ctx.createGain();
-  lfoGain.gain.setValueAtTime(190, 0);
+  lfoGain.gain.setValueAtTime(95, 0);
   lfo.connect(lfoGain);
   lfoGain.connect(lpf.frequency);
   lfo.start(0);
   lfo.stop(totalDuration);
 
-  lpf.connect(padGain);
-  padGain.connect(master);
+  let cursor = 0;
+  let chordIdx = 0;
+  while (cursor < totalDuration) {
+    const segStart = Math.max(0, cursor - (chordIdx > 0 ? 1.8 : 0));
+    const segEnd = Math.min(totalDuration, cursor + segmentSec + 1.8);
+    const notes = chords[chordIdx % chords.length];
+
+    notes.forEach((freq, i) => {
+      const osc = ctx.createOscillator();
+      osc.type = i % 2 === 0 ? 'sawtooth' : 'sine';
+      osc.frequency.setValueAtTime(freq, segStart);
+      osc.detune.setValueAtTime((i - 2) * 3.5, segStart);
+
+      const g = ctx.createGain();
+      const peak = i === 0 ? 0.22 : 0.14;
+      g.gain.setValueAtTime(0.0001, segStart);
+      g.gain.linearRampToValueAtTime(peak, segStart + Math.min(2.2, (segEnd - segStart) * 0.35));
+      g.gain.setValueAtTime(peak, Math.max(segStart + 0.1, segEnd - 2.2));
+      g.gain.linearRampToValueAtTime(0.0001, segEnd);
+
+      const panner = ctx.createStereoPanner();
+      panner.pan.setValueAtTime((i / Math.max(1, notes.length - 1) - 0.5) * 0.55, segStart);
+
+      osc.connect(g);
+      g.connect(panner);
+      panner.connect(lpf);
+      osc.start(segStart);
+      osc.stop(segEnd + 0.05);
+    });
+
+    cursor += segmentSec;
+    chordIdx++;
+  }
+
+  lpf.connect(padBus);
+  padBus.connect(master);
 }
 
-function scheduleSceneSfx(
+function scheduleSceneAudio(
   ctx: OfflineAudioContext,
   master: AudioNode,
   noise: AudioBuffer,
   scene: TimelineScene
 ) {
   const s = scene.start;
+  const d = scene.duration;
   const beats = scene.beats;
 
   switch (scene.id) {
     case 'intro': {
-      scheduleSubBass(ctx, master, s + 0.02, 98, 44, 0.32, 0.7);
-      scheduleBellChime(ctx, master, s + 0.12, 587.33, 0.13, 1.5);
-      scheduleWhoosh(ctx, master, noise, s + Math.min(0.6, scene.duration * 0.25), 0.55, 0.2, 240, 2200);
-      if (beats[2]) scheduleBellChime(ctx, master, beats[2], 880, 0.09, 1.0);
+      scheduleSilkWhoosh(ctx, master, noise, s + 0.04, 0.72, 0.2, -0.35, 0.35);
+      scheduleFeltBell(ctx, master, s + 0.14, 293.66, 0.14, 1.85, -0.1);
+      scheduleFeltBell(ctx, master, s + 0.36, 440.0, 0.11, 1.65, 0.15);
+      if (beats[2]) {
+        scheduleSilkWhoosh(ctx, master, noise, beats[2] - 0.15, 0.45, 0.14, 0.3, -0.2);
+      }
       break;
     }
+
     case 'floatingStyles': {
-      scheduleWhoosh(ctx, master, noise, s, 0.4, 0.16, 300, 1800);
-      const count = Math.min(18, Math.floor(scene.duration * 2.5));
-      for (let i = 0; i < count; i++) {
-        scheduleKeyTick(ctx, master, noise, s + 0.35 + i * 0.14);
+      scheduleSilkWhoosh(ctx, master, noise, s, 0.5, 0.16, -0.4, 0.4);
+      // Warm tactile keyboard clicks
+      const clickCount = Math.min(18, Math.floor(d * 2.4));
+      for (let i = 0; i < clickCount; i++) {
+        scheduleTactileTick(
+          ctx,
+          master,
+          noise,
+          s + 0.4 + i * 0.16,
+          740 + (i % 4) * 85,
+          0.09,
+          (i % 2 === 0 ? -0.18 : 0.18)
+        );
       }
       beats.slice(1).forEach((b, i) => {
-        schedulePop(ctx, master, b, 520 + i * 55, 0.08);
+        scheduleFeltBell(ctx, master, b, [587.33, 659.25, 739.99][i % 3], 0.065, 0.9, i % 2 === 0 ? -0.25 : 0.25);
       });
       break;
     }
+
     case 'themeFlip': {
+      const notes = [440, 493.88, 554.37, 587.33, 659.25];
       beats.forEach((b, i) => {
-        scheduleWhoosh(ctx, master, noise, b, 0.36, 0.23, 280, 2600);
-        scheduleSubBass(ctx, master, b + 0.08, 120, 52, 0.18, 0.3);
-        const notes = [587.33, 659.25, 739.99, 880, 1046.5];
-        scheduleBellChime(ctx, master, b + 0.12, notes[i % notes.length], 0.11, 0.85);
+        const dir = i % 2 === 0 ? -0.55 : 0.55;
+        scheduleSilkWhoosh(ctx, master, noise, b, 0.46, 0.22, dir, -dir);
+        scheduleFeltBell(ctx, master, b + 0.1, notes[i % notes.length], 0.12, 1.15, -dir * 0.35);
       });
       break;
     }
+
     case 'conveyorTrack': {
-      scheduleWhoosh(ctx, master, noise, s, 0.45, 0.15, 220, 1200);
-      // 3 scanner arch chimes
-      [0.24, 0.46, 0.68].forEach((frac, i) => {
-        const t = s + scene.duration * frac;
-        scheduleBellChime(ctx, master, t, 659.25 * Math.pow(1.122, i * 2), 0.13, 0.75);
-        schedulePop(ctx, master, t, 640 + i * 110, 0.11);
+      scheduleSilkWhoosh(ctx, master, noise, s, 0.5, 0.15, -0.5, 0.5);
+      // 3 crisp glass check pill chimes as cards pass the center gold light beam
+      [0.24, 0.48, 0.72].forEach((frac, i) => {
+        const t = s + d * frac;
+        scheduleTactileTick(ctx, master, noise, t, 960, 0.14, 0);
+        scheduleFeltBell(ctx, master, t + 0.02, [587.33, 659.25, 739.99][i], 0.12, 1.05, (i - 1) * 0.25);
       });
-      scheduleSubBass(ctx, master, s + scene.duration * 0.84, 110, 48, 0.24, 0.45);
       break;
     }
+
     case 'venueMap': {
-      scheduleWhoosh(ctx, master, noise, s, 0.48, 0.18, 250, 1600);
-      schedulePop(ctx, master, s + scene.duration * 0.22, 440, 0.12);
-      scheduleBellChime(ctx, master, s + scene.duration * 0.56, 783.99, 0.13, 1.1);
-      schedulePop(ctx, master, s + scene.duration * 0.72, 620, 0.11);
+      scheduleSilkWhoosh(ctx, master, noise, s, 0.52, 0.17, 0.4, -0.4);
+      scheduleTactileTick(ctx, master, noise, s + d * 0.22, 820, 0.12, -0.15);
+      scheduleFeltBell(ctx, master, s + d * 0.58, 587.33, 0.12, 1.35, 0.2);
+      scheduleFeltBell(ctx, master, s + d * 0.72, 880.0, 0.08, 1.1, 0.15);
       break;
     }
+
     case 'envelopeUnbox': {
-      // Wax seal pop + silk flap unfold + shimmer
-      scheduleSubBass(ctx, master, s + 0.05, 92, 45, 0.24, 0.45);
-      schedulePop(ctx, master, s + scene.duration * 0.16, 390, 0.2);
-      scheduleWhoosh(ctx, master, noise, s + scene.duration * 0.28, 0.5, 0.22, 320, 2800);
-      scheduleBellChime(ctx, master, s + scene.duration * 0.42, 739.99, 0.14, 1.35);
-      scheduleBellChime(ctx, master, s + scene.duration * 0.52, 1108.73, 0.11, 1.25);
+      // Soft wax-seal lift + silk flap unfold + warm major chord shimmer
+      scheduleSilkWhoosh(ctx, master, noise, s, 0.48, 0.16, -0.3, 0.3);
+      scheduleTactileTick(ctx, master, noise, s + d * 0.16, 760, 0.16, 0);
+      scheduleSilkWhoosh(ctx, master, noise, s + d * 0.28, 0.58, 0.2, 0.35, -0.35);
+      scheduleFeltBell(ctx, master, s + d * 0.42, 587.33, 0.13, 1.65, -0.18);
+      scheduleFeltBell(ctx, master, s + d * 0.54, 739.99, 0.11, 1.55, 0.18);
       beats.slice(3).forEach((b, i) => {
-        schedulePop(ctx, master, b, 520 + i * 70, 0.08);
+        scheduleTactileTick(ctx, master, noise, b, 880 + i * 75, 0.1, 0);
       });
       break;
     }
+
     case 'bentoGrid': {
       beats.forEach((b, i) => {
-        schedulePop(ctx, master, b, 460 + i * 65, 0.15);
-        if (i % 2 === 0) {
-          scheduleBellChime(ctx, master, b + 0.02, 880 + (i % 3) * 140, 0.055, 0.42);
+        const pan = (i % 2 === 0 ? -0.28 : 0.28);
+        scheduleTactileTick(ctx, master, noise, b, 780 + (i % 4) * 90, 0.13, pan);
+        if (i < 4) {
+          scheduleFeltBell(ctx, master, b + 0.02, [440, 493.88, 587.33, 659.25][i], 0.068, 0.85, pan);
         }
       });
       break;
     }
+
     case 'outro': {
-      scheduleSubBass(ctx, master, s + 0.02, 110, 46, 0.3, 0.85);
-      // Warm major chord chime (D4 - F#4 - A4 - D5)
-      scheduleBellChime(ctx, master, s + 0.08, 293.66, 0.12, 2.2);
-      scheduleBellChime(ctx, master, s + 0.18, 369.99, 0.1, 2.1);
-      scheduleBellChime(ctx, master, s + 0.28, 440.0, 0.1, 2.1);
-      scheduleBellChime(ctx, master, s + 0.38, 587.33, 0.12, 2.4);
-      scheduleWhoosh(ctx, master, noise, s + scene.duration * 0.55, 0.38, 0.12, 600, 3400);
+      scheduleSilkWhoosh(ctx, master, noise, s, 0.65, 0.2, -0.4, 0.4);
+      // Warm resolving Dmaj9 felt-bell arpeggio
+      const arp = [293.66, 369.99, 440.0, 554.37, 659.25];
+      arp.forEach((freq, i) => {
+        scheduleFeltBell(ctx, master, s + 0.1 + i * 0.12, freq, 0.1, 2.35, (i - 2) * 0.18);
+      });
       break;
     }
   }
@@ -294,31 +352,31 @@ export async function renderSoundtrack(
   const ctx = new OfflineAudioContext(2, frameCount, sampleRate);
 
   const master = ctx.createGain();
-  master.gain.setValueAtTime(0.88, 0);
+  master.gain.setValueAtTime(0.9, 0);
 
   const compressor = ctx.createDynamicsCompressor();
-  compressor.threshold.setValueAtTime(-12, 0);
-  compressor.knee.setValueAtTime(10, 0);
-  compressor.ratio.setValueAtTime(4, 0);
-  compressor.attack.setValueAtTime(0.005, 0);
-  compressor.release.setValueAtTime(0.14, 0);
+  compressor.threshold.setValueAtTime(-14, 0);
+  compressor.knee.setValueAtTime(12, 0);
+  compressor.ratio.setValueAtTime(3.2, 0);
+  compressor.attack.setValueAtTime(0.008, 0);
+  compressor.release.setValueAtTime(0.18, 0);
 
   master.connect(compressor);
   compressor.connect(ctx.destination);
 
-  const noise = makeNoiseBuffer(ctx, 1.0);
+  const noise = makePinkishNoiseBuffer(ctx, 1.2);
 
   if (config.audioMode === 'sfx_pad') {
-    scheduleWarmPad(ctx, master, duration);
+    scheduleEvolvingChordPad(ctx, master, duration);
   }
 
   for (const scene of timeline.scenes) {
-    scheduleSceneSfx(ctx, master, noise, scene);
+    scheduleSceneAudio(ctx, master, noise, scene);
   }
 
   const buffer = await ctx.startRendering();
 
-  // Normalize / soft-limit peak to -1.5 dBFS (~0.841)
+  // Normalize peak cleanly to -1.5 dBFS
   const targetPeak = Math.pow(10, -1.5 / 20);
   let peak = 0;
   for (let ch = 0; ch < buffer.numberOfChannels; ch++) {
@@ -329,7 +387,7 @@ export async function renderSoundtrack(
     }
   }
   if (peak > 0.001) {
-    const scale = Math.min(1.8, targetPeak / peak);
+    const scale = Math.min(1.6, targetPeak / peak);
     for (let ch = 0; ch < buffer.numberOfChannels; ch++) {
       const data = buffer.getChannelData(ch);
       for (let i = 0; i < data.length; i++) {

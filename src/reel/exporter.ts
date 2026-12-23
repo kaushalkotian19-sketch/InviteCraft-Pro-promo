@@ -13,7 +13,6 @@ import {
 import type { StreamTargetChunk } from 'mediabunny';
 import { renderSoundtrack } from './audio';
 import { renderFrame } from './compositor';
-import { StudioScene3D } from './scene3d';
 import { preloadStudioAssets } from './textures';
 import { buildTimeline } from './timeline';
 import {
@@ -59,7 +58,7 @@ export async function exportStudioVideo(
     frame: 0,
     totalFrames,
     etaSeconds: null,
-    message: 'Loading fonts, artwork & 3D scene…',
+    message: 'Loading fonts & editorial artwork…',
   });
 
   // 1. Detect best encodable video/audio codecs via mediabunny
@@ -110,7 +109,7 @@ export async function exportStudioVideo(
 
   const safePreset = config.presetId;
   const ratioSlug = config.aspectRatio === '9:16' ? '9x16' : '16x9';
-  const fileName = `invitecraft-3d-${safePreset}-${ratioSlug}-${config.resolution}.${container}`;
+  const fileName = `invitecraft-editorial-${safePreset}-${ratioSlug}-${config.resolution}.${container}`;
   const mimeType = container === 'mp4' ? 'video/mp4' : 'video/webm';
 
   // 2. Choose memory-safe StreamTarget on desktop Chrome/Edge if supported, else BufferTarget
@@ -131,7 +130,6 @@ export async function exportStudioVideo(
       writableStream = await handle.createWritable();
       usedStreamTarget = true;
     } catch (err) {
-      // User cancelled picker or iframe blocked showSaveFilePicker -> gracefully fall back to BufferTarget
       const errName = (err as { name?: string })?.name;
       if (errName === 'AbortError') {
         throw new Error('Export cancelled before saving file.');
@@ -154,7 +152,7 @@ export async function exportStudioVideo(
 
   const output = new Output({ format, target });
 
-  // 3. Preload assets + create offscreen compositor & reusable Three.js WebGL engine
+  // 3. Preload assets + create offscreen compositor canvas
   const assets = await preloadStudioAssets(config);
   const compCanvas = document.createElement('canvas');
   compCanvas.width = width;
@@ -162,10 +160,8 @@ export async function exportStudioVideo(
   const compCtx = compCanvas.getContext('2d', { alpha: false });
   if (!compCtx) {
     assets.dispose();
-    throw new Error('Could not initialize 2D compositor canvas.');
+    throw new Error('Could not initialize compositor canvas.');
   }
-
-  const scene3d = new StudioScene3D(width, height, config, assets);
 
   try {
     const videoSource = new CanvasSource(compCanvas, {
@@ -195,7 +191,7 @@ export async function exportStudioVideo(
         totalFrames,
         etaSeconds: null,
         notice,
-        message: 'Synthesizing synced soundtrack…',
+        message: 'Synthesizing synced cinema soundtrack…',
       });
       const audioBuffer = await renderSoundtrack(timeline, config);
       if (cancelRef?.current) {
@@ -247,7 +243,7 @@ export async function exportStudioVideo(
       }
 
       const t = i * frameDur;
-      renderFrame(compCtx, width, height, t, config, timeline, assets, scene3d);
+      renderFrame(compCtx, width, height, t, config, timeline, assets);
       await videoSource.add(t, frameDur, { keyFrame: i % keyEvery === 0 });
 
       if (i % 3 === 0 || i === totalFrames - 1) {
@@ -316,7 +312,6 @@ export async function exportStudioVideo(
     }
     throw err;
   } finally {
-    scene3d.dispose();
     assets.dispose();
     compCanvas.width = 0;
     compCanvas.height = 0;

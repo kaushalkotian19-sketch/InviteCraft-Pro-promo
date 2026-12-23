@@ -19,6 +19,7 @@ export interface StudioAssets {
     slotRsvp: HTMLImageElement | null;
   };
   qrCanvas: HTMLCanvasElement;
+  grainCanvas: HTMLCanvasElement;
   qrUrl: string;
   dispose: () => void;
 }
@@ -85,6 +86,28 @@ function drawFallbackQr(canvas: HTMLCanvasElement, url: string) {
   }
 }
 
+function buildGrainCanvas(): HTMLCanvasElement {
+  const size = 192;
+  const canvas = document.createElement('canvas');
+  canvas.width = size;
+  canvas.height = size;
+  const ctx = canvas.getContext('2d');
+  if (!ctx) return canvas;
+  const img = ctx.createImageData(size, size);
+  const data = img.data;
+  let s = 13379;
+  for (let i = 0; i < data.length; i += 4) {
+    s = (s * 1664525 + 1013904223) >>> 0;
+    const v = (s >>> 24) & 255;
+    data[i] = v;
+    data[i + 1] = v;
+    data[i + 2] = v;
+    data[i + 3] = 255;
+  }
+  ctx.putImageData(img, 0, 0);
+  return canvas;
+}
+
 export async function buildQrCanvas(url: string, size = 320): Promise<HTMLCanvasElement> {
   const canvas = document.createElement('canvas');
   canvas.width = size;
@@ -93,8 +116,8 @@ export async function buildQrCanvas(url: string, size = 320): Promise<HTMLCanvas
   try {
     await QRCode.toCanvas(canvas, fullUrl, {
       width: size,
-      margin: 2,
-      color: { dark: '#23090F', light: '#FFFBF5' },
+      margin: 1,
+      color: { dark: '#240A10', light: '#FFFFFF' },
       errorCorrectionLevel: 'M',
     });
   } catch {
@@ -149,6 +172,8 @@ export async function preloadStudioAssets(config: StudioConfig): Promise<StudioA
     buildQrCanvas(config.copy.urlText, 320),
   ]);
 
+  const grainCanvas = buildGrainCanvas();
+
   return {
     images: {
       mandapHero,
@@ -167,16 +192,18 @@ export async function preloadStudioAssets(config: StudioConfig): Promise<StudioA
       slotRsvp,
     },
     qrCanvas,
+    grainCanvas,
     qrUrl: config.copy.urlText,
     dispose: () => {
-      // HTMLImageElement & offscreen canvas are GC-eligible; explicit zero-size clears GPU cache
       qrCanvas.width = 0;
       qrCanvas.height = 0;
+      grainCanvas.width = 0;
+      grainCanvas.height = 0;
     },
   };
 }
 
-// ---------- Cover-Fit Image Helper ----------
+// ---------- Vector & Image Helpers ----------
 
 export function drawCoverImage(
   ctx: CanvasRenderingContext2D,
@@ -202,7 +229,7 @@ export function drawCoverImage(
     sy = (img.naturalHeight - sh) * 0.5;
   }
   ctx.save();
-  ctx.globalAlpha = alpha;
+  ctx.globalAlpha *= alpha;
   ctx.drawImage(img, sx, sy, sw, sh, x, y, w, h);
   ctx.restore();
 }
@@ -229,535 +256,651 @@ export function roundRectPath(
   ctx.closePath();
 }
 
-// ---------- Procedural Mandap / Floral Fallback Illustration ----------
+// ---------- Elegant Editorial Mandap Arch Fallback ----------
 
-function drawProceduralMandap(
+export function drawEditorialMandapFallback(
   ctx: CanvasRenderingContext2D,
   x: number,
   y: number,
   w: number,
   h: number,
   accent: string,
-  darkInk: string
+  darkBg: boolean
 ) {
   ctx.save();
-  const sky = ctx.createLinearGradient(x, y, x, y + h);
-  sky.addColorStop(0, '#FBE9D2');
-  sky.addColorStop(0.58, '#F2CEAA');
-  sky.addColorStop(1, '#E2B48D');
-  ctx.fillStyle = sky;
+  const bg = ctx.createLinearGradient(x, y, x, y + h);
+  if (darkBg) {
+    bg.addColorStop(0, '#161B2B');
+    bg.addColorStop(1, '#0A0D16');
+  } else {
+    bg.addColorStop(0, '#FBF1E3');
+    bg.addColorStop(0.6, '#F0D8B8');
+    bg.addColorStop(1, '#DEC09A');
+  }
+  ctx.fillStyle = bg;
   ctx.fillRect(x, y, w, h);
 
-  // Soft sunset glow
-  const sun = ctx.createRadialGradient(x + w * 0.5, y + h * 0.55, 8, x + w * 0.5, y + h * 0.55, w * 0.55);
-  sun.addColorStop(0, 'rgba(255, 244, 214, 0.92)');
-  sun.addColorStop(1, 'rgba(255, 244, 214, 0)');
-  ctx.fillStyle = sun;
+  const glow = ctx.createRadialGradient(
+    x + w * 0.5,
+    y + h * 0.45,
+    4,
+    x + w * 0.5,
+    y + h * 0.45,
+    w * 0.55
+  );
+  glow.addColorStop(0, darkBg ? 'rgba(224,186,99,0.22)' : 'rgba(255,248,232,0.85)');
+  glow.addColorStop(1, 'rgba(0,0,0,0)');
+  ctx.fillStyle = glow;
   ctx.fillRect(x, y, w, h);
 
-  // Arch / Mandap silhouette
+  // Delicate architectural pointed arch linework
   const cx = x + w * 0.5;
-  const base = y + h * 0.92;
-  ctx.fillStyle = darkInk;
-  ctx.globalAlpha = 0.85;
-  // Columns
-  ctx.fillRect(cx - w * 0.34, base - h * 0.54, w * 0.055, h * 0.54);
-  ctx.fillRect(cx + w * 0.285, base - h * 0.54, w * 0.055, h * 0.54);
-  // Inner columns
-  ctx.fillRect(cx - w * 0.19, base - h * 0.44, w * 0.032, h * 0.44);
-  ctx.fillRect(cx + w * 0.158, base - h * 0.44, w * 0.032, h * 0.44);
-  // Dome roof
-  ctx.beginPath();
-  ctx.moveTo(cx - w * 0.39, base - h * 0.54);
-  ctx.quadraticCurveTo(cx, base - h * 0.88, cx + w * 0.39, base - h * 0.54);
-  ctx.closePath();
-  ctx.fill();
-  // Kalash spire
-  ctx.fillRect(cx - w * 0.014, base - h * 0.78, w * 0.028, h * 0.08);
-  ctx.beginPath();
-  ctx.arc(cx, base - h * 0.8, w * 0.025, 0, Math.PI * 2);
-  ctx.fill();
-
-  // Garland drape
-  ctx.globalAlpha = 0.95;
   ctx.strokeStyle = accent;
-  ctx.lineWidth = Math.max(3, w * 0.018);
+  ctx.lineWidth = Math.max(1.5, w * 0.006);
+  ctx.globalAlpha = darkBg ? 0.72 : 0.6;
   ctx.beginPath();
-  ctx.moveTo(cx - w * 0.31, base - h * 0.52);
-  ctx.quadraticCurveTo(cx, base - h * 0.34, cx + w * 0.31, base - h * 0.52);
+  ctx.moveTo(x + w * 0.16, y + h * 0.92);
+  ctx.lineTo(x + w * 0.16, y + h * 0.46);
+  ctx.quadraticCurveTo(x + w * 0.16, y + h * 0.18, cx, y + h * 0.12);
+  ctx.quadraticCurveTo(x + w * 0.84, y + h * 0.18, x + w * 0.84, y + h * 0.46);
+  ctx.lineTo(x + w * 0.84, y + h * 0.92);
   ctx.stroke();
 
-  // Marigold dots along garland
-  ctx.fillStyle = '#F59E0B';
-  for (let i = 0; i <= 10; i++) {
-    const t = i / 10;
-    const gx = (1 - t) * (1 - t) * (cx - w * 0.31) + 2 * (1 - t) * t * cx + t * t * (cx + w * 0.31);
-    const gy = (1 - t) * (1 - t) * (base - h * 0.52) + 2 * (1 - t) * t * (base - h * 0.34) + t * t * (base - h * 0.52);
-    ctx.beginPath();
-    ctx.arc(gx, gy, w * 0.018, 0, Math.PI * 2);
-    ctx.fill();
-  }
+  ctx.globalAlpha = darkBg ? 0.35 : 0.35;
+  ctx.lineWidth = Math.max(1, w * 0.003);
+  ctx.beginPath();
+  ctx.moveTo(x + w * 0.21, y + h * 0.92);
+  ctx.lineTo(x + w * 0.21, y + h * 0.48);
+  ctx.quadraticCurveTo(x + w * 0.21, y + h * 0.24, cx, y + h * 0.19);
+  ctx.quadraticCurveTo(x + w * 0.79, y + h * 0.24, x + w * 0.79, y + h * 0.48);
+  ctx.lineTo(x + w * 0.79, y + h * 0.92);
+  ctx.stroke();
+
+  // Lotus / star finial
+  ctx.globalAlpha = 0.85;
+  ctx.fillStyle = accent;
+  ctx.beginPath();
+  ctx.arc(cx, y + h * 0.12, Math.max(3, w * 0.012), 0, Math.PI * 2);
+  ctx.fill();
   ctx.restore();
 }
 
-// ---------- Phone Screen Texture Painter (Live CanvasTexture) ----------
+// ---------- Theme-Authentic Phone Screen Renderer ----------
 
-export interface PhoneScreenOptions {
+export interface ThemeScreenSpec {
+  screenBgTop: string;
+  screenBgBottom: string;
+  isDark: boolean;
+  headerBg: string;
+  headerText: string;
+  primaryText: string;
+  secondaryText: string;
+  accent: string;
+  buttonBg: string;
+  buttonText: string;
+  border: string;
+  eyebrow: string;
+}
+
+export function getThemeScreenSpec(themeId: ThemeId): ThemeScreenSpec {
+  switch (themeId) {
+    case 'gilded':
+      return {
+        screenBgTop: '#0C101B',
+        screenBgBottom: '#07090F',
+        isDark: true,
+        headerBg: '#121828',
+        headerText: '#E0BA63',
+        primaryText: '#F8F1DF',
+        secondaryText: '#B7AB90',
+        accent: '#E0BA63',
+        buttonBg: '#E0BA63',
+        buttonText: '#0C101B',
+        border: 'rgba(224,186,99,0.52)',
+        eyebrow: 'MIDNIGHT GALA EDITION',
+      };
+    case 'verdant':
+      return {
+        screenBgTop: '#F3F5EF',
+        screenBgBottom: '#E4EBE0',
+        isDark: false,
+        headerBg: '#174530',
+        headerText: '#ECE5D3',
+        primaryText: '#143324',
+        secondaryText: '#496354',
+        accent: '#174530',
+        buttonBg: '#174530',
+        buttonText: '#F5F2EA',
+        border: 'rgba(23,69,48,0.42)',
+        eyebrow: 'BOTANICAL HEIRLOOM',
+      };
+    case 'mangalya':
+      return {
+        screenBgTop: '#FFF6E6',
+        screenBgBottom: '#F1DCBA',
+        isDark: false,
+        headerBg: '#5C1120',
+        headerText: '#F3D28B',
+        primaryText: '#3A0E17',
+        secondaryText: '#6F483B',
+        accent: '#B58129',
+        buttonBg: '#6B1226',
+        buttonText: '#FFF3DC',
+        border: 'rgba(181,129,41,0.58)',
+        eyebrow: 'SACRED TEMPLE EDITION',
+      };
+    case 'evermore':
+      return {
+        screenBgTop: '#F7EDE9',
+        screenBgBottom: '#EBDBD4',
+        isDark: false,
+        headerBg: '#EFE0DA',
+        headerText: '#7D514B',
+        primaryText: '#3D2522',
+        secondaryText: '#7B5B55',
+        accent: '#9B6B63',
+        buttonBg: '#9B6B63',
+        buttonText: '#FFFBF9',
+        border: 'rgba(155,107,99,0.42)',
+        eyebrow: 'BLUSH & ROSE BRONZE',
+      };
+    case 'sindoor':
+    default:
+      return {
+        screenBgTop: '#FAF7F2',
+        screenBgBottom: '#EFE4D3',
+        isDark: false,
+        headerBg: '#FAF7F2',
+        headerText: '#8B1528',
+        primaryText: '#2F0D14',
+        secondaryText: '#6C4742',
+        accent: '#C4953B',
+        buttonBg: '#8B1528',
+        buttonText: '#FFF8F0',
+        border: 'rgba(196,149,59,0.5)',
+        eyebrow: 'SINDOOR & MARIGOLD',
+      };
+  }
+}
+
+export interface PhoneScreenRenderOpts {
   themeId: ThemeId;
   config: StudioConfig;
   assets: StudioAssets;
   mode: 'hero' | 'typing' | 'scroll' | 'ribbon' | 'dress' | 'rsvp';
-  progress?: number; // 0..1
+  progress?: number;
   time?: number;
 }
 
-export function paintPhoneScreen(canvas: HTMLCanvasElement, opts: PhoneScreenOptions) {
-  const ctx = canvas.getContext('2d');
-  if (!ctx) return;
-  const W = canvas.width;
-  const H = canvas.height;
-  const theme = THEMES[opts.themeId];
-  const isLight = opts.themeId === 'evermore' || opts.themeId === 'verdant' || opts.themeId === 'sindoor' || opts.themeId === 'mangalya';
+export function drawPhoneScreenContent(
+  ctx: CanvasRenderingContext2D,
+  x: number,
+  y: number,
+  W: number,
+  H: number,
+  opts: PhoneScreenRenderOpts
+) {
+  const spec = getThemeScreenSpec(opts.themeId);
   const p = clamp(opts.progress ?? 1);
   const t = opts.time ?? 0;
+  const u = W / 500; // normalized design unit
 
-  // Base surface
-  const bg = ctx.createLinearGradient(0, 0, 0, H);
-  if (opts.themeId === 'gilded') {
-    bg.addColorStop(0, '#1D1A22');
-    bg.addColorStop(1, '#0C0A10');
-  } else if (opts.themeId === 'evermore') {
-    bg.addColorStop(0, '#FFFBF9');
-    bg.addColorStop(1, '#F1DFD9');
-  } else if (opts.themeId === 'verdant') {
-    bg.addColorStop(0, '#F5F2EB');
-    bg.addColorStop(1, '#E3E9DE');
-  } else if (opts.themeId === 'mangalya') {
-    bg.addColorStop(0, '#FFF5E1');
-    bg.addColorStop(1, '#F0D6A8');
-  } else {
-    bg.addColorStop(0, '#FBF3E8');
-    bg.addColorStop(1, '#F1DFC7');
-  }
+  // Background fill
+  const bg = ctx.createLinearGradient(x, y, x, y + H);
+  bg.addColorStop(0, spec.screenBgTop);
+  bg.addColorStop(1, spec.screenBgBottom);
   ctx.fillStyle = bg;
-  ctx.fillRect(0, 0, W, H);
+  ctx.fillRect(x, y, W, H);
 
-  // Subtle paper texture overlay on light themes
-  if (isLight && opts.assets.images.paperTex) {
-    drawCoverImage(ctx, opts.assets.images.paperTex, 0, 0, W, H, 0.16);
+  // Subtle paper texture only on light editorial themes (never wash out Verdant or Gilded)
+  if (!spec.isDark && opts.themeId !== 'verdant' && opts.assets.images.paperTex) {
+    drawCoverImage(ctx, opts.assets.images.paperTex, x, y, W, H, 0.14);
   }
 
-  // Ornate inner hairline border
-  ctx.strokeStyle = theme.accent;
-  ctx.globalAlpha = 0.5;
-  ctx.lineWidth = 2.5;
-  roundRectPath(ctx, 20, 20, W - 40, H - 40, 28);
+  // Hairline ornamental frame
+  ctx.strokeStyle = spec.border;
+  ctx.lineWidth = Math.max(1, 1.5 * u);
+  roundRectPath(ctx, x + 16 * u, y + 16 * u, W - 32 * u, H - 32 * u, 26 * u);
   ctx.stroke();
-  ctx.globalAlpha = 1;
 
-  // Notch / status bar
-  ctx.fillStyle = opts.themeId === 'gilded' ? 'rgba(255,255,255,0.75)' : 'rgba(40,20,18,0.65)';
-  ctx.font = '600 18px "DM Sans", sans-serif';
+  // Status bar time
+  ctx.fillStyle = spec.isDark ? 'rgba(248,241,223,0.78)' : 'rgba(42,20,20,0.68)';
+  ctx.font = `600 ${Math.round(16 * u)}px "DM Sans", sans-serif`;
   ctx.textAlign = 'left';
-  ctx.fillText('9:41', 42, 58);
-  roundRectPath(ctx, W * 0.5 - 56, 36, 112, 26, 13);
-  ctx.fillStyle = '#0E0D11';
-  ctx.fill();
+  ctx.textBaseline = 'middle';
+  ctx.fillText('9:41', x + 36 * u, y + 40 * u);
 
-  const textDark = opts.themeId === 'gilded' ? '#F8F3E8' : '#2C1414';
-  const textSub = opts.themeId === 'gilded' ? '#CFC1A2' : '#6A4742';
-
+  // Mode: High-contrast live typing editor
   if (opts.mode === 'typing') {
-    // Live editor preview showing "Just type"
-    ctx.fillStyle = opts.themeId === 'gilded' ? '#25212B' : '#FFFFFF';
-    roundRectPath(ctx, 38, 100, W - 76, 175, 22);
-    ctx.fill();
-    ctx.strokeStyle = theme.accent;
-    ctx.lineWidth = 2;
-    ctx.stroke();
-
+    const pad = 32 * u;
+    const cardW = W - pad * 2;
     const namesFull = opts.config.copy.coupleNames;
     const dateFull = opts.config.copy.dateText;
-    const namesChars = Math.ceil(clamp(p * 1.45) * namesFull.length);
-    const dateChars = Math.ceil(clamp((p - 0.38) * 1.8) * dateFull.length);
-    const cursorOn = Math.floor(t * 2.5) % 2 === 0;
+    const venueFull = opts.config.copy.venueText;
+    const namesCount = Math.ceil(clamp(p * 1.45) * namesFull.length);
+    const dateCount = Math.ceil(clamp((p - 0.35) * 1.8) * dateFull.length);
+    const cursorOn = Math.floor(t * 2.4) % 2 === 0;
+
+    // Input card with ultra-crisp dark ink contrast
+    roundRectPath(ctx, x + pad, y + 84 * u, cardW, 206 * u, 22 * u);
+    ctx.fillStyle = '#FFFFFF';
+    ctx.fill();
+    ctx.strokeStyle = '#C99A40';
+    ctx.lineWidth = 1.6 * u;
+    ctx.stroke();
 
     ctx.textAlign = 'left';
-    ctx.font = '600 15px "DM Sans", sans-serif';
-    ctx.fillStyle = theme.accent;
-    ctx.fillText('COUPLE NAMES', 60, 134);
-    ctx.font = '600 28px "Cormorant Garamond", Georgia, serif';
-    ctx.fillStyle = textDark;
-    ctx.fillText(namesFull.slice(0, namesChars) + (p < 0.7 && cursorOn ? '|' : ''), 60, 168);
+    ctx.textBaseline = 'alphabetic';
+    ctx.fillStyle = '#8B1528';
+    ctx.font = `700 ${Math.round(14 * u)}px "DM Sans", sans-serif`;
+    ctx.fillText('COUPLE NAMES', x + pad + 22 * u, y + 118 * u);
+    ctx.fillStyle = '#1E080D';
+    ctx.font = `700 ${Math.round(33 * u)}px "Cormorant Garamond", Georgia, serif`;
+    ctx.fillText(
+      namesFull.slice(0, namesCount) + (p < 0.55 && cursorOn ? '|' : ''),
+      x + pad + 22 * u,
+      y + 158 * u
+    );
 
-    ctx.font = '600 15px "DM Sans", sans-serif';
-    ctx.fillStyle = theme.accent;
-    ctx.fillText('WEDDING DATE', 60, 210);
-    ctx.font = '500 24px "DM Sans", sans-serif';
-    ctx.fillStyle = textDark;
-    ctx.fillText(dateFull.slice(0, dateChars) + (p >= 0.38 && cursorOn ? '|' : ''), 60, 244);
+    ctx.strokeStyle = 'rgba(139,21,40,0.14)';
+    ctx.lineWidth = 1 * u;
+    ctx.beginPath();
+    ctx.moveTo(x + pad + 22 * u, y + 178 * u);
+    ctx.lineTo(x + pad + cardW - 22 * u, y + 178 * u);
+    ctx.stroke();
 
-    // Live generated card preview below
-    roundRectPath(ctx, 38, 305, W - 76, H - 355, 28);
+    ctx.fillStyle = '#8B1528';
+    ctx.font = `700 ${Math.round(14 * u)}px "DM Sans", sans-serif`;
+    ctx.fillText('WEDDING DATE  •  VENUE', x + pad + 22 * u, y + 208 * u);
+    ctx.fillStyle = '#1E080D';
+    ctx.font = `600 ${Math.round(23 * u)}px "DM Sans", sans-serif`;
+    ctx.fillText(
+      dateFull.slice(0, dateCount) + (p >= 0.35 && p < 0.9 && cursorOn ? '|' : ''),
+      x + pad + 22 * u,
+      y + 240 * u
+    );
+    ctx.fillStyle = '#4B2A2C';
+    ctx.font = `500 ${Math.round(17 * u)}px "DM Sans", sans-serif`;
+    ctx.fillText(venueFull, x + pad + 22 * u, y + 269 * u);
+
+    // Live generated card preview below input
+    const pvY = y + 320 * u;
+    const pvH = H - 356 * u;
     ctx.save();
+    roundRectPath(ctx, x + pad, pvY, cardW, pvH, 24 * u);
     ctx.clip();
-    if (opts.assets.images.mandapHero && opts.themeId === 'sindoor') {
-      drawCoverImage(ctx, opts.assets.images.mandapHero, 38, 305, W - 76, (H - 355) * 0.56);
-    } else if (opts.assets.images.verdantBg && opts.themeId === 'verdant') {
-      drawCoverImage(ctx, opts.assets.images.verdantBg, 38, 305, W - 76, (H - 355) * 0.56);
+
+    const imgH = pvH * 0.58;
+    const img =
+      opts.assets.images.slotHero ||
+      opts.assets.images.mandapHero ||
+      opts.assets.images.eventWedding;
+    if (img) {
+      drawCoverImage(ctx, img, x + pad, pvY, cardW, imgH);
     } else {
-      drawProceduralMandap(ctx, 38, 305, W - 76, (H - 355) * 0.56, theme.accent, theme.bandColor);
+      drawEditorialMandapFallback(ctx, x + pad, pvY, cardW, imgH, '#C99A40', false);
     }
-    ctx.fillStyle = opts.themeId === 'gilded' ? '#17151C' : '#FFF9F0';
-    ctx.fillRect(38, 305 + (H - 355) * 0.54, W - 76, (H - 355) * 0.48);
+    ctx.fillStyle = '#FFFDF9';
+    ctx.fillRect(x + pad, pvY + imgH - 2, cardW, pvH - imgH + 4);
     ctx.restore();
-    ctx.strokeStyle = theme.accent;
-    ctx.lineWidth = 2.5;
-    roundRectPath(ctx, 38, 305, W - 76, H - 355, 28);
+
+    ctx.strokeStyle = '#C99A40';
+    ctx.lineWidth = 1.6 * u;
+    roundRectPath(ctx, x + pad, pvY, cardW, pvH, 24 * u);
     ctx.stroke();
 
     ctx.textAlign = 'center';
-    ctx.fillStyle = theme.accent;
-    ctx.font = '600 16px "DM Sans", sans-serif';
-    ctx.fillText('LIVE 3D PREVIEW', W * 0.5, 678);
-    ctx.fillStyle = textDark;
-    ctx.font = '400 52px "Great Vibes", "Cormorant Garamond", serif';
-    ctx.fillText(namesFull.slice(0, Math.max(1, namesChars)), W * 0.5, 742);
-    ctx.fillStyle = textSub;
-    ctx.font = '500 22px "DM Sans", sans-serif';
-    ctx.fillText(dateFull.slice(0, Math.max(0, dateChars)) || 'Select Date', W * 0.5, 788);
+    ctx.fillStyle = '#8B1528';
+    ctx.font = `700 ${Math.round(13 * u)}px "DM Sans", sans-serif`;
+    ctx.fillText('LIVE INVITATION PREVIEW', x + W * 0.5, pvY + pvH * 0.67);
+
+    ctx.fillStyle = '#24090F';
+    ctx.font = `400 ${Math.round(52 * u)}px "Great Vibes", "Cormorant Garamond", serif`;
+    ctx.fillText(namesFull.slice(0, Math.max(1, namesCount)), x + W * 0.5, pvY + pvH * 0.79);
+
+    ctx.fillStyle = '#5D393B';
+    ctx.font = `600 ${Math.round(21 * u)}px "DM Sans", sans-serif`;
+    ctx.fillText(
+      dateFull.slice(0, Math.max(0, dateCount)) || opts.config.copy.dateText,
+      x + W * 0.5,
+      pvY + pvH * 0.88
+    );
     return;
   }
 
+  // Mode: Event Timeline Scroll
   if (opts.mode === 'scroll') {
-    // Timeline scroll view with uploaded screenshot 2 or event cards
     if (opts.assets.images.slotScroll) {
-      roundRectPath(ctx, 28, 86, W - 56, H - 122, 24);
+      roundRectPath(ctx, x + 22 * u, y + 72 * u, W - 44 * u, H - 102 * u, 22 * u);
       ctx.save();
       ctx.clip();
-      drawCoverImage(ctx, opts.assets.images.slotScroll, 28, 86, W - 56, H - 122);
+      drawCoverImage(ctx, opts.assets.images.slotScroll, x + 22 * u, y + 72 * u, W - 44 * u, H - 102 * u);
       ctx.restore();
       return;
     }
 
     ctx.textAlign = 'center';
-    ctx.fillStyle = theme.accent;
-    ctx.font = '600 16px "DM Sans", sans-serif';
-    ctx.fillText('WEDDING ITINERARY', W * 0.5, 118);
-    ctx.fillStyle = textDark;
-    ctx.font = '700 36px "Cormorant Garamond", Georgia, serif';
-    ctx.fillText(opts.config.copy.coupleNames, W * 0.5, 158);
+    ctx.fillStyle = spec.accent;
+    ctx.font = `700 ${Math.round(14 * u)}px "DM Sans", sans-serif`;
+    ctx.fillText('WEDDING ITINERARY', x + W * 0.5, y + 106 * u);
+    ctx.fillStyle = spec.primaryText;
+    ctx.font = `700 ${Math.round(36 * u)}px "Cormorant Garamond", Georgia, serif`;
+    ctx.fillText(opts.config.copy.coupleNames, x + W * 0.5, y + 148 * u);
 
     const events = [
-      { title: 'Haldi Morning', time: '10:00 AM', img: opts.assets.images.eventHaldi, color: '#F5B041' },
-      { title: 'Mehendi & Beats', time: '4:30 PM', img: opts.assets.images.eventMehendi, color: '#52A36F' },
-      { title: 'Royal Sangeet', time: '7:30 PM', img: opts.assets.images.eventSangeet, color: '#7D3C98' },
-      { title: 'Muhurtham', time: '7:00 PM', img: opts.assets.images.eventWedding, color: '#A93226' },
-      { title: 'Grand Reception', time: '8:30 PM', img: opts.assets.images.eventReception, color: '#D4A84F' },
+      { title: 'Haldi Morning', time: '10:00 AM', img: opts.assets.images.eventHaldi, dot: '#E2A02E' },
+      { title: 'Mehendi & Beats', time: '4:30 PM', img: opts.assets.images.eventMehendi, dot: '#3E8E5A' },
+      { title: 'Royal Sangeet', time: '7:30 PM', img: opts.assets.images.eventSangeet, dot: '#7B3C8D' },
+      { title: 'Muhurtham', time: '7:00 PM', img: opts.assets.images.eventWedding, dot: '#8B1528' },
+      { title: 'Grand Reception', time: '8:30 PM', img: opts.assets.images.eventReception, dot: '#C99A40' },
     ];
-    const scrollOffset = p * 180;
+    const scrollOff = p * 140 * u;
     ctx.save();
-    roundRectPath(ctx, 30, 180, W - 60, H - 230, 20);
+    roundRectPath(ctx, x + 22 * u, y + 170 * u, W - 44 * u, H - 204 * u, 18 * u);
     ctx.clip();
     events.forEach((ev, idx) => {
-      const cy = 192 + idx * 148 - scrollOffset;
-      roundRectPath(ctx, 42, cy, W - 84, 128, 20);
-      ctx.fillStyle = opts.themeId === 'gilded' ? 'rgba(255,255,255,0.06)' : 'rgba(255,255,255,0.88)';
+      const cy = y + 186 * u + idx * 142 * u - scrollOff;
+      roundRectPath(ctx, x + 34 * u, cy, W - 68 * u, 122 * u, 18 * u);
+      ctx.fillStyle = spec.isDark ? 'rgba(255,255,255,0.06)' : 'rgba(255,255,255,0.92)';
       ctx.fill();
-      ctx.strokeStyle = theme.accent;
-      ctx.globalAlpha = 0.45;
-      ctx.lineWidth = 1.5;
+      ctx.strokeStyle = spec.border;
+      ctx.lineWidth = 1.2 * u;
       ctx.stroke();
-      ctx.globalAlpha = 1;
 
-      // Thumbnail
-      roundRectPath(ctx, 56, cy + 16, 96, 96, 14);
+      roundRectPath(ctx, x + 48 * u, cy + 14 * u, 94 * u, 94 * u, 14 * u);
       ctx.save();
       ctx.clip();
       if (ev.img) {
-        drawCoverImage(ctx, ev.img, 56, cy + 16, 96, 96);
+        drawCoverImage(ctx, ev.img, x + 48 * u, cy + 14 * u, 94 * u, 94 * u);
       } else {
-        ctx.fillStyle = ev.color;
-        ctx.fillRect(56, cy + 16, 96, 96);
+        ctx.fillStyle = ev.dot;
+        ctx.fillRect(x + 48 * u, cy + 14 * u, 94 * u, 94 * u);
       }
       ctx.restore();
 
       ctx.textAlign = 'left';
-      ctx.fillStyle = textDark;
-      ctx.font = '700 28px "Cormorant Garamond", Georgia, serif';
-      ctx.fillText(ev.title, 170, cy + 58);
-      ctx.fillStyle = textSub;
-      ctx.font = '500 20px "DM Sans", sans-serif';
-      ctx.fillText(ev.time, 170, cy + 92);
+      ctx.fillStyle = spec.primaryText;
+      ctx.font = `700 ${Math.round(28 * u)}px "Cormorant Garamond", Georgia, serif`;
+      ctx.fillText(ev.title, x + 160 * u, cy + 56 * u);
+      ctx.fillStyle = spec.secondaryText;
+      ctx.font = `500 ${Math.round(19 * u)}px "DM Sans", sans-serif`;
+      ctx.fillText(ev.time, x + 160 * u, cy + 88 * u);
     });
     ctx.restore();
     return;
   }
 
+  // Mode: Save-the-Date Ribbon Peel
   if (opts.mode === 'ribbon') {
-    // Save-the-Date peel ribbon
     ctx.textAlign = 'center';
-    ctx.fillStyle = theme.accent;
-    ctx.font = '600 18px "DM Sans", sans-serif';
-    ctx.fillText('PEEL TO REVEAL', W * 0.5, 195);
-    ctx.fillStyle = textDark;
-    ctx.font = '700 44px "Cormorant Garamond", Georgia, serif';
-    ctx.fillText('Save the Date', W * 0.5, 250);
+    ctx.fillStyle = spec.accent;
+    ctx.font = `700 ${Math.round(15 * u)}px "DM Sans", sans-serif`;
+    ctx.fillText('PEEL TO REVEAL', x + W * 0.5, y + 175 * u);
+    ctx.fillStyle = spec.primaryText;
+    ctx.font = `700 ${Math.round(46 * u)}px "Cormorant Garamond", Georgia, serif`;
+    ctx.fillText('Save the Date', x + W * 0.5, y + 232 * u);
 
-    // Date tile underneath
-    roundRectPath(ctx, 64, 340, W - 128, 220, 26);
-    ctx.fillStyle = opts.themeId === 'gilded' ? '#25212B' : '#FFF9F1';
+    const bx = x + 52 * u;
+    const bw = W - 104 * u;
+    const by = y + 318 * u;
+    const bh = 210 * u;
+    roundRectPath(ctx, bx, by, bw, bh, 24 * u);
+    ctx.fillStyle = spec.isDark ? '#141B2B' : '#FFFDF9';
     ctx.fill();
-    ctx.strokeStyle = theme.accent;
-    ctx.lineWidth = 3;
+    ctx.strokeStyle = spec.accent;
+    ctx.lineWidth = 2 * u;
     ctx.stroke();
 
-    ctx.fillStyle = theme.sealColor;
-    ctx.font = '700 44px "Cormorant Garamond", Georgia, serif';
-    ctx.fillText(opts.config.copy.dateText, W * 0.5, 442);
-    ctx.fillStyle = textSub;
-    ctx.font = '500 21px "DM Sans", sans-serif';
-    ctx.fillText(opts.config.copy.venueText, W * 0.5, 492);
+    ctx.fillStyle = spec.primaryText;
+    ctx.font = `700 ${Math.round(44 * u)}px "Cormorant Garamond", Georgia, serif`;
+    ctx.fillText(opts.config.copy.dateText, x + W * 0.5, by + 98 * u);
+    ctx.fillStyle = spec.secondaryText;
+    ctx.font = `500 ${Math.round(20 * u)}px "DM Sans", sans-serif`;
+    ctx.fillText(opts.config.copy.venueText, x + W * 0.5, by + 145 * u);
 
-    // Sliding crimson ribbon
-    const slide = p * (W - 40);
+    const slide = p * bw * 1.1;
     ctx.save();
-    roundRectPath(ctx, 64, 340, W - 128, 220, 26);
+    roundRectPath(ctx, bx, by, bw, bh, 24 * u);
     ctx.clip();
-    ctx.fillStyle = theme.sealColor;
-    ctx.fillRect(64 + slide, 340, W - 128, 220);
-    ctx.fillStyle = theme.accentSoft;
-    ctx.font = '700 22px "DM Sans", sans-serif';
-    ctx.fillText('SLIDE RIBBON →', 64 + slide + (W - 128) * 0.5, 458);
+    ctx.fillStyle = '#8B1528';
+    ctx.fillRect(bx + slide, by, bw, bh);
+    ctx.fillStyle = '#F3D792';
+    ctx.font = `700 ${Math.round(20 * u)}px "DM Sans", sans-serif`;
+    ctx.fillText('PEEL RIBBON →', bx + slide + bw * 0.5, by + bh * 0.52);
     ctx.restore();
 
-    // Countdown row
     const labels = ['DAYS', 'HRS', 'MIN', 'SEC'];
-    const vals = ['14', '08', '42', String(19 - (Math.floor(t) % 19)).padStart(2, '0')];
+    const vals = ['14', '08', '42', String(17 - (Math.floor(t) % 17)).padStart(2, '0')];
     for (let i = 0; i < 4; i++) {
-      const bx = 56 + i * 102;
-      roundRectPath(ctx, bx, 628, 90, 96, 18);
-      ctx.fillStyle = opts.themeId === 'gilded' ? 'rgba(255,255,255,0.08)' : '#FFFFFF';
+      const tx = x + 46 * u + i * 105 * u;
+      roundRectPath(ctx, tx, y + 604 * u, 92 * u, 98 * u, 16 * u);
+      ctx.fillStyle = spec.isDark ? 'rgba(255,255,255,0.06)' : '#FFFFFF';
       ctx.fill();
-      ctx.strokeStyle = theme.accent;
-      ctx.lineWidth = 1.5;
+      ctx.strokeStyle = spec.border;
+      ctx.lineWidth = 1.4 * u;
       ctx.stroke();
-      ctx.fillStyle = textDark;
-      ctx.font = '700 32px "DM Sans", sans-serif';
-      ctx.fillText(vals[i], bx + 45, 678);
-      ctx.fillStyle = theme.accent;
-      ctx.font = '600 13px "DM Sans", sans-serif';
-      ctx.fillText(labels[i], bx + 45, 706);
+      ctx.fillStyle = spec.primaryText;
+      ctx.font = `700 ${Math.round(30 * u)}px "Cormorant Garamond", Georgia, serif`;
+      ctx.fillText(vals[i], tx + 46 * u, y + 650 * u);
+      ctx.fillStyle = spec.accent;
+      ctx.font = `600 ${Math.round(12 * u)}px "DM Sans", sans-serif`;
+      ctx.fillText(labels[i], tx + 46 * u, y + 682 * u);
     }
     return;
   }
 
+  // Mode: Dress Code / RSVP
   if (opts.mode === 'dress' || opts.mode === 'rsvp') {
     if (opts.assets.images.slotRsvp) {
-      roundRectPath(ctx, 28, 86, W - 56, H - 122, 24);
+      roundRectPath(ctx, x + 22 * u, y + 72 * u, W - 44 * u, H - 102 * u, 22 * u);
       ctx.save();
       ctx.clip();
-      drawCoverImage(ctx, opts.assets.images.slotRsvp, 28, 86, W - 56, H - 122);
+      drawCoverImage(ctx, opts.assets.images.slotRsvp, x + 22 * u, y + 72 * u, W - 44 * u, H - 102 * u);
       ctx.restore();
       return;
     }
 
     ctx.textAlign = 'center';
-    ctx.fillStyle = theme.accent;
-    ctx.font = '600 17px "DM Sans", sans-serif';
-    ctx.fillText(opts.mode === 'dress' ? 'DRESS CODE PALETTE' : 'LIVE RSVP TRACKER', W * 0.5, 160);
-    ctx.fillStyle = textDark;
-    ctx.font = '700 40px "Cormorant Garamond", Georgia, serif';
-    ctx.fillText(opts.mode === 'dress' ? 'Royal Festive Attire' : 'Will You Join Us?', W * 0.5, 212);
+    ctx.fillStyle = spec.accent;
+    ctx.font = `700 ${Math.round(15 * u)}px "DM Sans", sans-serif`;
+    ctx.fillText(
+      opts.mode === 'dress' ? 'DRESS CODE PALETTE' : 'LIVE RSVP TRACKER',
+      x + W * 0.5,
+      y + 150 * u
+    );
+    ctx.fillStyle = spec.primaryText;
+    ctx.font = `700 ${Math.round(38 * u)}px "Cormorant Garamond", Georgia, serif`;
+    ctx.fillText(
+      opts.mode === 'dress' ? 'Royal Festive Attire' : 'Will You Join Us?',
+      x + W * 0.5,
+      y + 204 * u
+    );
 
     if (opts.mode === 'dress') {
-      const swatches = ['#7A1525', '#D4A84F', '#2E5B44', '#F5E6CC', '#9B6B63'];
+      const swatches = ['#7A1525', '#D4A84F', '#174530', '#EFE2CC'];
       swatches.forEach((hex, idx) => {
-        const cx = 92 + idx * 80;
+        const cx = x + W * 0.5 + (idx - 1.5) * 86 * u;
         ctx.beginPath();
-        ctx.arc(cx, 330, 34, 0, Math.PI * 2);
+        ctx.arc(cx, y + 322 * u, 34 * u, 0, Math.PI * 2);
         ctx.fillStyle = hex;
         ctx.fill();
-        ctx.strokeStyle = theme.accent;
-        ctx.lineWidth = 2.5;
+        ctx.strokeStyle = spec.accent;
+        ctx.lineWidth = 2 * u;
         ctx.stroke();
       });
       if (opts.assets.images.verdantDress) {
-        roundRectPath(ctx, 56, 410, W - 112, 340, 24);
+        roundRectPath(ctx, x + 48 * u, y + 402 * u, W - 96 * u, 340 * u, 22 * u);
         ctx.save();
         ctx.clip();
-        drawCoverImage(ctx, opts.assets.images.verdantDress, 56, 410, W - 112, 340);
+        drawCoverImage(ctx, opts.assets.images.verdantDress, x + 48 * u, y + 402 * u, W - 96 * u, 340 * u);
         ctx.restore();
       }
     } else {
-      roundRectPath(ctx, 56, 290, W - 112, 160, 24);
-      ctx.fillStyle = theme.sealColor;
+      roundRectPath(ctx, x + 52 * u, y + 290 * u, W - 104 * u, 165 * u, 24 * u);
+      ctx.fillStyle = spec.buttonBg;
       ctx.fill();
-      ctx.fillStyle = '#FFF9F2';
-      ctx.font = '700 62px "Cormorant Garamond", Georgia, serif';
-      ctx.fillText('142 ✓', W * 0.5, 378);
-      ctx.font = '500 20px "DM Sans", sans-serif';
-      ctx.fillText('Guests Attending', W * 0.5, 420);
-
-      roundRectPath(ctx, 56, 495, W - 112, 74, 37);
-      ctx.fillStyle = theme.accent;
-      ctx.fill();
-      ctx.fillStyle = '#1E080C';
-      ctx.font = '700 22px "DM Sans", sans-serif';
-      ctx.fillText('Confirm Attendance', W * 0.5, 540);
+      ctx.fillStyle = spec.buttonText;
+      ctx.font = `700 ${Math.round(58 * u)}px "Cormorant Garamond", Georgia, serif`;
+      ctx.fillText('142 ✓', x + W * 0.5, y + 374 * u);
+      ctx.font = `600 ${Math.round(18 * u)}px "DM Sans", sans-serif`;
+      ctx.fillText('Guests Attending', x + W * 0.5, y + 422 * u);
     }
     return;
   }
 
-  // Default: 'hero' mode
-  roundRectPath(ctx, 36, 92, W - 72, H * 0.52, 28);
+  // Default: Theme-Authentic Hero Cover
+  // Mangalya & Verdant get distinct architectural top headers; Gilded Night stays true obsidian
+  const hasTopBand = opts.themeId === 'mangalya' || opts.themeId === 'verdant';
+  if (hasTopBand) {
+    ctx.save();
+    roundRectPath(ctx, x + 26 * u, y + 66 * u, W - 52 * u, 60 * u, 14 * u);
+    ctx.fillStyle = spec.headerBg;
+    ctx.fill();
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'middle';
+    ctx.fillStyle = spec.headerText;
+    ctx.font = `700 ${Math.round(15 * u)}px "DM Sans", sans-serif`;
+    ctx.fillText(spec.eyebrow, x + W * 0.5, y + 96 * u);
+    ctx.restore();
+  }
+
+  const artX = x + 30 * u;
+  const artY = hasTopBand ? y + 140 * u : y + 76 * u;
+  const artW = W - 60 * u;
+  const artH = hasTopBand ? H * 0.44 : H * 0.51;
+
   ctx.save();
+  roundRectPath(ctx, artX, artY, artW, artH, 24 * u);
   ctx.clip();
+
   if (opts.assets.images.slotHero && opts.themeId === opts.config.themeId) {
-    drawCoverImage(ctx, opts.assets.images.slotHero, 36, 92, W - 72, H * 0.52);
+    drawCoverImage(ctx, opts.assets.images.slotHero, artX, artY, artW, artH);
   } else if (opts.themeId === 'sindoor' && opts.assets.images.mandapHero) {
-    drawCoverImage(ctx, opts.assets.images.mandapHero, 36, 92, W - 72, H * 0.52);
+    drawCoverImage(ctx, opts.assets.images.mandapHero, artX, artY, artW, artH);
   } else if (opts.themeId === 'verdant' && opts.assets.images.verdantBg) {
-    drawCoverImage(ctx, opts.assets.images.verdantBg, 36, 92, W - 72, H * 0.52);
+    drawCoverImage(ctx, opts.assets.images.verdantBg, artX, artY, artW, artH);
   } else if (opts.themeId === 'mangalya' && opts.assets.images.eventWedding) {
-    drawCoverImage(ctx, opts.assets.images.eventWedding, 36, 92, W - 72, H * 0.52);
+    drawCoverImage(ctx, opts.assets.images.eventWedding, artX, artY, artW, artH);
   } else if (opts.themeId === 'gilded' && opts.assets.images.eventReception) {
-    drawCoverImage(ctx, opts.assets.images.eventReception, 36, 92, W - 72, H * 0.52);
+    drawCoverImage(ctx, opts.assets.images.eventReception, artX, artY, artW, artH);
   } else {
-    drawProceduralMandap(ctx, 36, 92, W - 72, H * 0.52, theme.accent, theme.bandColor);
+    drawEditorialMandapFallback(ctx, artX, artY, artW, artH, spec.accent, spec.isDark);
+  }
+
+  // Soft vignette mask on Gilded Night so reception art blends seamlessly into obsidian screen
+  if (opts.themeId === 'gilded') {
+    const vig = ctx.createRadialGradient(
+      artX + artW * 0.5,
+      artY + artH * 0.42,
+      artW * 0.14,
+      artX + artW * 0.5,
+      artY + artH * 0.5,
+      artW * 0.72
+    );
+    vig.addColorStop(0, 'rgba(12,16,27,0.0)');
+    vig.addColorStop(0.75, 'rgba(12,16,27,0.48)');
+    vig.addColorStop(1, 'rgba(12,16,27,0.92)');
+    ctx.fillStyle = vig;
+    ctx.fillRect(artX, artY, artW, artH);
   }
   ctx.restore();
-  ctx.strokeStyle = theme.accent;
-  ctx.lineWidth = 3;
-  roundRectPath(ctx, 36, 92, W - 72, H * 0.52, 28);
+
+  ctx.strokeStyle = spec.border;
+  ctx.lineWidth = Math.max(1.2, 1.8 * u);
+  roundRectPath(ctx, artX, artY, artW, artH, 24 * u);
   ctx.stroke();
 
+  // Bottom editorial lockup inside phone
+  const lockY = artY + artH;
   ctx.textAlign = 'center';
-  ctx.fillStyle = theme.accent;
-  ctx.font = '600 17px "DM Sans", sans-serif';
-  ctx.fillText(theme.name.toUpperCase(), W * 0.5, H * 0.68);
+  ctx.textBaseline = 'alphabetic';
 
-  ctx.fillStyle = textDark;
-  ctx.font = '400 56px "Great Vibes", "Cormorant Garamond", serif';
-  ctx.fillText(opts.config.copy.coupleNames, W * 0.5, H * 0.75);
+  if (!hasTopBand) {
+    ctx.fillStyle = spec.accent;
+    ctx.font = `700 ${Math.round(14 * u)}px "DM Sans", sans-serif`;
+    ctx.fillText(spec.eyebrow, x + W * 0.5, lockY + 42 * u);
+  }
 
-  ctx.fillStyle = textSub;
-  ctx.font = '500 22px "DM Sans", sans-serif';
-  ctx.fillText(opts.config.copy.dateText, W * 0.5, H * 0.805);
-  ctx.font = '500 19px "DM Sans", sans-serif';
-  ctx.fillText(opts.config.copy.venueText, W * 0.5, H * 0.84);
+  ctx.fillStyle = spec.primaryText;
+  ctx.font = `400 ${Math.round(54 * u)}px "Great Vibes", "Cormorant Garamond", serif`;
+  ctx.fillText(opts.config.copy.coupleNames, x + W * 0.5, lockY + (hasTopBand ? 66 : 96) * u);
 
-  roundRectPath(ctx, W * 0.5 - 120, H * 0.88, 240, 54, 27);
-  ctx.fillStyle = theme.sealColor;
+  ctx.fillStyle = spec.secondaryText;
+  ctx.font = `600 ${Math.round(20 * u)}px "DM Sans", sans-serif`;
+  ctx.fillText(opts.config.copy.dateText, x + W * 0.5, lockY + (hasTopBand ? 106 : 138) * u);
+
+  ctx.font = `500 ${Math.round(17 * u)}px "DM Sans", sans-serif`;
+  ctx.fillText(opts.config.copy.venueText, x + W * 0.5, lockY + (hasTopBand ? 134 : 168) * u);
+
+  const btnW = 248 * u;
+  const btnH = 52 * u;
+  const btnY = y + H - 88 * u;
+  roundRectPath(ctx, x + W * 0.5 - btnW * 0.5, btnY, btnW, btnH, btnH * 0.5);
+  ctx.fillStyle = spec.buttonBg;
   ctx.fill();
-  ctx.fillStyle = '#FFF8EE';
-  ctx.font = '700 18px "DM Sans", sans-serif';
-  ctx.fillText('OPEN INVITATION', W * 0.5, H * 0.88 + 34);
+  ctx.fillStyle = spec.buttonText;
+  ctx.textBaseline = 'middle';
+  ctx.font = `700 ${Math.round(16 * u)}px "DM Sans", sans-serif`;
+  ctx.fillText('OPEN INVITATION', x + W * 0.5, btnY + btnH * 0.5 + 1);
 }
 
-// ---------- Conveyor / Envelope Inner Card Texture ----------
+// ---------- Upright Wax Seal Helper (for Envelope Unbox) ----------
 
-export function createInviteCardCanvas(config: StudioConfig, assets: StudioAssets): HTMLCanvasElement {
-  const canvas = document.createElement('canvas');
-  canvas.width = 512;
-  canvas.height = 700;
-  const ctx = canvas.getContext('2d');
-  if (!ctx) return canvas;
-
-  if (assets.images.slotHero) {
-    drawCoverImage(ctx, assets.images.slotHero, 0, 0, 512, 700);
-    return canvas;
-  }
-
-  const grad = ctx.createLinearGradient(0, 0, 0, 700);
-  grad.addColorStop(0, '#FFF8EE');
-  grad.addColorStop(1, '#F2DFC5');
-  ctx.fillStyle = grad;
-  ctx.fillRect(0, 0, 512, 700);
-
-  if (assets.images.paperTex) {
-    drawCoverImage(ctx, assets.images.paperTex, 0, 0, 512, 700, 0.22);
-  }
-
-  ctx.strokeStyle = '#C99A40';
-  ctx.lineWidth = 4;
-  roundRectPath(ctx, 20, 20, 472, 660, 18);
-  ctx.stroke();
-
-  roundRectPath(ctx, 42, 42, 428, 320, 14);
+export function drawWaxSealBadge(
+  ctx: CanvasRenderingContext2D,
+  cx: number,
+  cy: number,
+  radius: number,
+  alpha = 1
+) {
   ctx.save();
-  ctx.clip();
-  if (assets.images.mandapHero) {
-    drawCoverImage(ctx, assets.images.mandapHero, 42, 42, 428, 320);
-  } else {
-    drawProceduralMandap(ctx, 42, 42, 428, 320, '#D4A84F', '#6E111E');
+  ctx.globalAlpha *= alpha;
+  ctx.translate(cx, cy);
+
+  // Drop shadow
+  ctx.save();
+  ctx.shadowColor = 'rgba(30,6,10,0.42)';
+  ctx.shadowBlur = radius * 0.55;
+  ctx.shadowOffsetY = radius * 0.16;
+
+  // Gently scalloped organic wax rim
+  ctx.beginPath();
+  const lobes = 16;
+  for (let i = 0; i <= 72; i++) {
+    const a = (i / 72) * Math.PI * 2;
+    const r = radius * (1 + Math.sin(a * lobes) * 0.045);
+    const px = Math.cos(a) * r;
+    const py = Math.sin(a) * r;
+    if (i === 0) ctx.moveTo(px, py);
+    else ctx.lineTo(px, py);
   }
+  ctx.closePath();
+
+  const sealGrad = ctx.createRadialGradient(-radius * 0.25, -radius * 0.28, radius * 0.1, 0, 0, radius * 1.1);
+  sealGrad.addColorStop(0, '#B52438');
+  sealGrad.addColorStop(0.6, '#841222');
+  sealGrad.addColorStop(1, '#520912');
+  ctx.fillStyle = sealGrad;
+  ctx.fill();
   ctx.restore();
-  ctx.strokeStyle = '#D4A84F';
-  ctx.lineWidth = 2.5;
-  roundRectPath(ctx, 42, 42, 428, 320, 14);
-  ctx.stroke();
 
-  ctx.textAlign = 'center';
-  ctx.fillStyle = '#8B1522';
-  ctx.font = '600 16px "DM Sans", sans-serif';
-  ctx.fillText('TOGETHER WITH THEIR FAMILIES', 256, 412);
-
-  ctx.fillStyle = '#3B0E17';
-  ctx.font = '400 58px "Great Vibes", "Cormorant Garamond", serif';
-  ctx.fillText(config.copy.coupleNames, 256, 488);
-
-  ctx.strokeStyle = '#D4A84F';
-  ctx.lineWidth = 2;
+  // Inner embossed gold ring
+  ctx.strokeStyle = 'rgba(232,196,112,0.82)';
+  ctx.lineWidth = Math.max(1.5, radius * 0.065);
   ctx.beginPath();
-  ctx.moveTo(156, 516);
-  ctx.lineTo(356, 516);
+  ctx.arc(0, 0, radius * 0.72, 0, Math.PI * 2);
   ctx.stroke();
 
-  ctx.fillStyle = '#6B242F';
-  ctx.font = '700 28px "Cormorant Garamond", Georgia, serif';
-  ctx.fillText(config.copy.dateText, 256, 566);
-
-  ctx.fillStyle = '#70514A';
-  ctx.font = '500 21px "DM Sans", sans-serif';
-  ctx.fillText(config.copy.venueText, 256, 610);
-
-  ctx.fillStyle = '#9C7330';
-  ctx.font = '600 15px "DM Sans", sans-serif';
-  ctx.fillText('INVITECRAFT PRO • 3D EDITION', 256, 656);
-
-  return canvas;
-}
-
-export function createWaxSealTexture(assets: StudioAssets): HTMLCanvasElement {
-  const canvas = document.createElement('canvas');
-  canvas.width = 256;
-  canvas.height = 256;
-  const ctx = canvas.getContext('2d');
-  if (!ctx) return canvas;
-
-  const rad = ctx.createRadialGradient(110, 96, 12, 128, 128, 128);
-  rad.addColorStop(0, '#B52432');
-  rad.addColorStop(0.65, '#8A1420');
-  rad.addColorStop(1, '#580B12');
-  ctx.fillStyle = rad;
-  ctx.fillRect(0, 0, 256, 256);
-
-  if (assets.images.sindoorSeal) {
-    drawCoverImage(ctx, assets.images.sindoorSeal, 0, 0, 256, 256, 0.72);
-  }
-
-  ctx.strokeStyle = '#E6C267';
-  ctx.lineWidth = 4;
-  ctx.beginPath();
-  ctx.arc(128, 128, 86, 0, Math.PI * 2);
-  ctx.stroke();
-
-  ctx.fillStyle = '#F3D792';
+  // Crisp upright "IC" monogram
+  ctx.fillStyle = '#F6DC99';
   ctx.textAlign = 'center';
   ctx.textBaseline = 'middle';
-  ctx.font = '700 48px "Cormorant Garamond", Georgia, serif';
-  ctx.fillText('IC', 128, 132);
+  ctx.font = `700 ${Math.round(radius * 0.72)}px "Cormorant Garamond", Georgia, serif`;
+  ctx.fillText('IC', 0, radius * 0.05);
 
-  return canvas;
+  ctx.restore();
+}
+
+export function getThemePaletteSafe(themeId: ThemeId) {
+  return THEMES[themeId] ?? THEMES.sindoor;
 }
